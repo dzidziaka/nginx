@@ -1,0 +1,6 @@
+---
+- name: Import system setup Playbook
+  ansible.builtin.import_playbook: system-setup.yml
+
+- name: Import User Setup Playbook
+  ansible.builtin.import_playbook: nginx-setup.yml

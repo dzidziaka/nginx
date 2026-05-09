@@ -1,0 +1,69 @@
+---
+- name: Configure nginx
+  hosts: nginx
+  become: true
+  gather_facts: true
+  vars:
+    cert_dir: "/etc/nginx/ssl"
+    domain: "nginx.lan"
+    nginx_remove_default_vhost: true
+    nginx_vhosts:
+      - listen: "443 ssl"
+        server_name: "{{ domain }}"
+        extra_parameters: |
+          ssl_certificate     {{ cert_dir }}/{{ domain }}.crt;
+          ssl_certificate_key {{ cert_dir }}/{{ domain }}.key;
+          ssl_protocols       TLSv1.2 TLSv1.3;
+          location / {
+              proxy_pass http://gitea:3000;
+              proxy_set_header Host $host;
+              proxy_set_header X-Real-IP $remote_addr;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_set_header X-Forwarded-Proto $scheme;
+          }
+
+  tasks:
+    - name: Install nginx
+      ansible.builtin.apt:
+        pkg:
+          - nginx
+          - python3-cryptography
+
+    - name: Ensure SSL directory exists
+      ansible.builtin.file:
+        path: "{{ cert_dir }}"
+        state: directory
+        mode: '0755'
+
+    - name: Generate Private Key
+      community.crypto.openssl_privatekey:
+        path: "{{ cert_dir }}/{{ domain }}.key"
+        type: RSA
+        size: 4096
+
+    - name: Generate CSR
+      community.crypto.openssl_csr:
+        path: "{{ cert_dir }}/{{ domain }}.csr"
+        privatekey_path: "{{ cert_dir }}/{{ domain }}.key"
+        common_name: "{{ domain }}"
+
+    - name: Generate Self-Signed Certificate
+      community.crypto.x509_certificate:
+        path: "{{ cert_dir }}/{{ domain }}.crt"
+        privatekey_path: "{{ cert_dir }}/{{ domain }}.key"
+        csr_path: "{{ cert_dir }}/{{ domain }}.csr"
+        provider: selfsigned
+
+    - name: Run Nginx Role
+      ansible.builtin.include_role:
+        name: geerlingguy.nginx
+
+    - name: Fetch public cert to runner
+      ansible.builtin.fetch:
+        src: "{{ cert_dir }}/{{ domain }}.crt"
+        dest: "certs/{{ domain }}.crt"
+        flat: true
+
+    - name: Debug pause
+      ansible.builtin.pause:
+        seconds: 1

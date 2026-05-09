@@ -1,0 +1,97 @@
+---
+- name: Setup  VMs on Proxmox (CREATE NEW)
+  hosts: pvefx
+  vars:
+    vms:
+      - vmid: 601
+        name: nginx
+        ip: 192.168.3.56/24
+  tasks:
+    - name: Create empty VMs
+      community.proxmox.proxmox_kvm:
+        node: pvefx
+        newid: "{{ item.vmid }}"
+        name: "{{ item.name }}"
+        clone: debian13-template
+        api_user: root@pam
+        api_token_id: ansible-token
+        api_token_secret: "{{ api_token_secret }}"
+        api_host: "{{ api_host | default('127.0.0.1') }}"
+        validate_certs: false
+        state: present
+      loop: "{{ vms }}"
+      loop_control:
+        label: "{{ item.name }} ({{ item.vmid }})"
+
+    - name: Configure Cloud-Init
+      community.proxmox.proxmox_kvm:
+        node: pvefx
+        vmid: "{{ item.vmid }}"
+        ipconfig:
+          ipconfig0: "ip={{ item.ip }},gw=192.168.3.1"
+        nameservers:
+          - 192.168.3.1
+        onboot: true
+        agent: 1
+        serial:
+          serial0: socket
+        api_user: root@pam
+        api_token_id: ansible-token
+        api_token_secret: "{{ api_token_secret }}"
+        api_host: "{{ api_host | default('127.0.0.1') }}"
+        validate_certs: false
+        update: true
+      loop: "{{ vms }}"
+
+    - name: Ensure VirtIO disk is resized to 10G
+      community.proxmox.proxmox_disk:
+        api_user: root@pam
+        api_token_id: ansible-token
+        api_token_secret: "{{ api_token_secret }}"
+        api_host: "{{ api_host | default('127.0.0.1') }}"
+        validate_certs: false
+        vmid: "{{ item.vmid }}"
+        disk: virtio0
+        size: 20G
+        state: resized
+      loop: "{{ vms }}"
+
+    - name: Start VMs
+      community.proxmox.proxmox_kvm:
+        node: pvefx
+        vmid: "{{ item.vmid }}"
+        state: started
+        api_user: root@pam
+        api_token_id: ansible-token
+        api_token_secret: "{{ api_token_secret }}"
+        api_host: "{{ api_host | default('127.0.0.1') }}"
+        validate_certs: false
+      loop: "{{ vms }}"
+      loop_control:
+        label: "{{ item.name }} ({{ item.vmid }})"
+
+    - name: Wait for booting vm
+      ansible.builtin.wait_for:
+        host: "{{ item.ip | regex_replace('/.*', '') }}"
+        port: 22
+        timeout: 180
+      loop: "{{ vms }}"
+
+    - name: Keyscan on nginx
+      delegate_to: localhost
+      ansible.builtin.shell: |
+        ssh-keyscan -H {{ item.ip | regex_replace('/.*', '') }} >> ~/.ssh/known_hosts
+      loop: "{{ vms }}"
+      changed_when: true
+
+- name: Wait for cloudinit end
+  hosts: nginx
+
+  tasks:
+    - name: Check cloud-init status
+      community.general.cloud_init_data_facts:
+        filter: status
+      register: res
+      until: "res.cloud_init_data_facts.status.v1.stage is defined and not res.cloud_init_data_facts.status.v1.stage"
+      retries: 50
+      delay: 5

@@ -1,0 +1,4 @@
+[pvefx]
+pvefx.lan ansible_user=root
+[nginx]
+192.168.3.56 ansible_user=pio
